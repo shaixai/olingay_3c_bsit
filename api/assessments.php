@@ -56,6 +56,18 @@ if ($method === 'GET') {
         $params[] = $keyword;
     }
 
+    // ?outstanding=1 lists only active assessments that still have a balance.
+    // Fully paid ones are left out. Only posted payments count as paid.
+    if (($_GET['outstanding'] ?? '') === '1') {
+        $where[] = "a.status = 'active'";
+        $where[] = "a.total_fees > (
+            SELECT COALESCE(SUM(p.amount_paid), 0)
+            FROM payments p
+            WHERE p.assessment_id = a.id
+              AND p.status = 'posted'
+        )";
+    }
+
     $whereSQL = $where
         ? 'WHERE ' . implode(' AND ', $where)
         : '';
@@ -257,8 +269,10 @@ if ($method === 'PUT') {
     $history->execute([$id, $id]);
     $records = $history->fetch();
 
-    if ((int) $records['schedules'] > 0 ||
-        (int) $records['payments'] > 0) {
+    if (
+        (int) $records['schedules'] > 0 ||
+        (int) $records['payments'] > 0
+    ) {
         json_out([
             'error' => 'This assessment cannot be edited because installment schedules or payment records already exist.'
         ], 409);
@@ -313,6 +327,47 @@ if ($method === 'DELETE') {
         ], 422);
     }
 
+    // Check whether the assessment exists and is active.
+    $check = db()->prepare("
+        SELECT id
+        FROM assessments
+        WHERE id = ?
+          AND status = 'active'
+    ");
+
+    $check->execute([$id]);
+
+    if (!$check->fetch()) {
+        json_out([
+            'error' => 'Active assessment not found.'
+        ], 404);
+    }
+
+    // Prevent cancellation if schedules or payment records exist.
+    $history = db()->prepare("
+        SELECT
+            (SELECT COUNT(*)
+             FROM installment_schedules
+             WHERE assessment_id = ?) AS schedules,
+
+            (SELECT COUNT(*)
+             FROM payments
+             WHERE assessment_id = ?) AS payments
+    ");
+
+    $history->execute([$id, $id]);
+    $records = $history->fetch();
+
+    if (
+        (int) $records['schedules'] > 0 ||
+        (int) $records['payments'] > 0
+    ) {
+        json_out([
+            'error' => 'This assessment cannot be cancelled because installment schedules or payment records already exist.'
+        ], 409);
+    }
+
+    // Cancel the assessment.
     $stmt = db()->prepare("
         UPDATE assessments
         SET status = 'cancelled'
@@ -321,12 +376,6 @@ if ($method === 'DELETE') {
     ");
 
     $stmt->execute([$id]);
-
-    if ($stmt->rowCount() === 0) {
-        json_out([
-            'error' => 'Active assessment not found.'
-        ], 404);
-    }
 
     json_out([
         'success' => true,

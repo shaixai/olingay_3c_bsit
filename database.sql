@@ -2,42 +2,51 @@
 -- =========================================================
 -- HULOGMATRIKULA: TUITION INSTALLMENTS
 -- IT304 - Activity #3
--- Database: hulogmatrikula
+-- Import into your OWN database (select it first in phpMyAdmin).
+-- WARNING: importing this file DELETES the data in these 4 tables.
 -- Tables: users, assessments,
 --         installment_schedules, payments
 -- =========================================================
 
-CREATE DATABASE IF NOT EXISTS hulogmatrikula
-CHARACTER SET utf8mb4
-COLLATE utf8mb4_unicode_ci;
+SET NAMES utf8mb4;
 
-USE hulogmatrikula;
+-- Remove old tables first (child tables before parent tables).
+SET FOREIGN_KEY_CHECKS = 0;
+DROP TABLE IF EXISTS payments;
+DROP TABLE IF EXISTS installment_schedules;
+DROP TABLE IF EXISTS assessments;
+DROP TABLE IF EXISTS users;
+SET FOREIGN_KEY_CHECKS = 1;
 
 -- =========================================================
 -- 1. USERS
 -- Cashier and student accounts
 -- =========================================================
 
-CREATE TABLE IF NOT EXISTS users (
+CREATE TABLE users (
     id INT AUTO_INCREMENT PRIMARY KEY,
     student_number VARCHAR(30) NULL UNIQUE,
     full_name VARCHAR(150) NOT NULL,
     username VARCHAR(50) NOT NULL UNIQUE,
     email VARCHAR(150) NULL,
+    gender ENUM('female', 'male') NULL,
+    course VARCHAR(100) NULL,
     password VARCHAR(255) NOT NULL,
     role ENUM('cashier', 'student') NOT NULL,
     status ENUM('active', 'inactive') NOT NULL DEFAULT 'active',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         ON UPDATE CURRENT_TIMESTAMP
-) ENGINE=InnoDB;
+) ENGINE=InnoDB
+  DEFAULT CHARSET=utf8mb4
+  COLLATE=utf8mb4_unicode_ci;
 
 -- =========================================================
 -- 2. ASSESSMENTS
 -- One assessment per student, academic year and semester
 -- =========================================================
 
-CREATE TABLE IF NOT EXISTS assessments (
+CREATE TABLE assessments (
     id INT AUTO_INCREMENT PRIMARY KEY,
     student_id INT NOT NULL,
     academic_year VARCHAR(9) NOT NULL,
@@ -74,14 +83,16 @@ CREATE TABLE IF NOT EXISTS assessments (
 
     INDEX idx_assessment_student (student_id),
     INDEX idx_assessment_status (status)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB
+  DEFAULT CHARSET=utf8mb4
+  COLLATE=utf8mb4_unicode_ci;
 
 -- =========================================================
 -- 3. INSTALLMENT SCHEDULES
 -- Prelim, midterm and final requirements
 -- =========================================================
 
-CREATE TABLE IF NOT EXISTS installment_schedules (
+CREATE TABLE installment_schedules (
     id INT AUTO_INCREMENT PRIMARY KEY,
     assessment_id INT NOT NULL,
     exam_period ENUM(
@@ -121,14 +132,16 @@ CREATE TABLE IF NOT EXISTS installment_schedules (
 
     INDEX idx_schedule_assessment (assessment_id),
     INDEX idx_schedule_period (exam_period)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB
+  DEFAULT CHARSET=utf8mb4
+  COLLATE=utf8mb4_unicode_ci;
 
 -- =========================================================
 -- 4. PAYMENTS
 -- Each payment belongs to one installment schedule
 -- =========================================================
 
-CREATE TABLE IF NOT EXISTS payments (
+CREATE TABLE payments (
     id INT AUTO_INCREMENT PRIMARY KEY,
     assessment_id INT NOT NULL,
     schedule_id INT NOT NULL,
@@ -170,7 +183,9 @@ CREATE TABLE IF NOT EXISTS payments (
     INDEX idx_payment_cashier (received_by),
     INDEX idx_payment_status (status),
     INDEX idx_payment_date (payment_date)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB
+  DEFAULT CHARSET=utf8mb4
+  COLLATE=utf8mb4_unicode_ci;
 
 -- =========================================================
 -- SAMPLE USERS
@@ -196,6 +211,8 @@ INSERT INTO users (
     full_name,
     username,
     email,
+    gender,
+    course,
     password,
     role,
     status
@@ -206,6 +223,8 @@ INSERT INTO users (
     'Demo Cashier',
     'admin',
     'cashier@example.com',
+    NULL,
+    NULL,
     '$2y$12$WdlRDSaaPsgqRvMLNtO/U.fXoC1Kwanfpl2PN3L88pQ1SkwVziVom',
     'cashier',
     'active'
@@ -216,6 +235,8 @@ INSERT INTO users (
     'Student One',
     '2026-0001',
     'student1@example.com',
+    'female',
+    'BSIT',
     '$2y$12$lmxJnwybCUs8wYvWeow5KOyCKUo1UmVAtWqbMNal/8QY8EM2/VuJ6',
     'student',
     'active'
@@ -226,6 +247,8 @@ INSERT INTO users (
     'Student Two',
     '2026-0002',
     'student2@example.com',
+    'male',
+    'BSED',
     '$2y$12$lmxJnwybCUs8wYvWeow5KOyCKUo1UmVAtWqbMNal/8QY8EM2/VuJ6',
     'student',
     'active'
@@ -233,6 +256,8 @@ INSERT INTO users (
 ON DUPLICATE KEY UPDATE
     full_name = VALUES(full_name),
     email = VALUES(email),
+    gender = VALUES(gender),
+    course = VALUES(course),
     password = VALUES(password),
     role = VALUES(role),
     status = VALUES(status);

@@ -40,7 +40,7 @@ function valid_payment_amount($amount): bool {
 }
 
 /**
- * Validate MySQL DATETIME format: YYYY-MM-DD HH:MM:SS.
+ * Validate MySQL DATETIME format.
  */
 function valid_payment_date($date): bool {
     if (!is_string($date)) {
@@ -60,11 +60,58 @@ function valid_payment_date($date): bool {
 }
 
 /**
- * MySQL error 1062 indicates a duplicate unique value.
+ * Check duplicate receipt number.
  */
 function is_duplicate_key_error(PDOException $e): bool {
     return isset($e->errorInfo[1])
         && (int) $e->errorInfo[1] === 1062;
+}
+
+/**
+ * Check whether a later installment already has a posted payment.
+ *
+ * Prelim has Midterm and Final as later installments.
+ * Midterm has Final as a later installment.
+ * Final has no later installment.
+ */
+function has_posted_later_installments(
+    PDO $pdo,
+    int $assessmentId,
+    string $examPeriod
+): bool {
+
+    $laterPeriods = [
+        'prelim' => ['midterm', 'final'],
+        'midterm' => ['final'],
+        'final' => []
+    ];
+
+    if (!isset($laterPeriods[$examPeriod])) {
+        return false;
+    }
+
+    $periods = $laterPeriods[$examPeriod];
+
+    if (!$periods) {
+        return false;
+    }
+
+    $placeholders = implode(',', array_fill(0, count($periods), '?'));
+
+    $sql = "
+        SELECT COUNT(*)
+        FROM installment_schedules s
+        INNER JOIN payments p
+            ON p.schedule_id = s.id
+        WHERE s.assessment_id = ?
+          AND s.exam_period IN ($placeholders)
+          AND p.status = 'posted'
+    ";
+
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute(array_merge([$assessmentId], $periods));
+
+    return (int) $stmt->fetchColumn() > 0;
 }
 
 /* ==========================================
@@ -112,7 +159,6 @@ if ($method === 'GET') {
         );
     }
 
-    // Validate assessment_id filter.
     if (isset($_GET['assessment_id'])) {
         $filter = (string) $_GET['assessment_id'];
 
@@ -124,7 +170,6 @@ if ($method === 'GET') {
         $params[] = (int) $filter;
     }
 
-    // Validate schedule_id filter.
     if (isset($_GET['schedule_id'])) {
         $filter = (string) $_GET['schedule_id'];
 
@@ -207,6 +252,7 @@ if ($method === 'POST') {
                 a.status AS assessment_status,
                 s.id AS schedule_id,
                 s.status AS schedule_status,
+                s.exam_period,
                 s.amount_due
              FROM assessments a
              INNER JOIN installment_schedules s
@@ -239,11 +285,46 @@ if ($method === 'POST') {
             );
         }
 
+        // Enforce sequential installment payments.
+        $examPeriod = $record['exam_period'];
+
+        if ($examPeriod === 'midterm') {
+            $eligibility = can_receive_exam_permit(
+                (int) $assessmentId,
+                'prelim'
+            );
+
+            if (!$eligibility['eligible']) {
+                $pdo->rollBack();
+
+                payment_error(
+                    'Midterm payment is locked. The Prelim installment must be fully paid first.',
+                    409
+                );
+            }
+        }
+
+        if ($examPeriod === 'final') {
+            $eligibility = can_receive_exam_permit(
+                (int) $assessmentId,
+                'midterm'
+            );
+
+            if (!$eligibility['eligible']) {
+                $pdo->rollBack();
+
+                payment_error(
+                    'Final payment is locked. The Prelim and Midterm installments must be fully paid first.',
+                    409
+                );
+            }
+        }
+
         $stmt = $pdo->prepare(
             "SELECT COALESCE(SUM(amount_paid), 0)
              FROM payments
              WHERE schedule_id = ?
-             AND status = 'posted'"
+               AND status = 'posted'"
         );
 
         $stmt->execute([$scheduleId]);
@@ -371,6 +452,7 @@ if ($method === 'PUT') {
             "SELECT
                 p.*,
                 s.amount_due,
+                s.exam_period,
                 s.status AS schedule_status,
                 a.status AS assessment_status
              FROM payments p
@@ -416,8 +498,8 @@ if ($method === 'PUT') {
             "SELECT COALESCE(SUM(amount_paid), 0)
              FROM payments
              WHERE schedule_id = ?
-             AND status = 'posted'
-             AND id <> ?"
+               AND status = 'posted'
+               AND id <> ?"
         );
 
         $stmt->execute([
@@ -427,19 +509,39 @@ if ($method === 'PUT') {
 
         $otherPayments = (float) $stmt->fetchColumn();
 
-        $remaining = round(
-            (float) $payment['amount_due'] - $otherPayments,
-            2
-        );
-
         $amount = round((float) $amountPaid, 2);
 
-        if ($amount > $remaining) {
+        $projectedPaid = round($otherPayments + $amount, 2);
+
+        if ($projectedPaid > (float) $payment['amount_due']) {
             $pdo->rollBack();
 
             payment_error(
                 'Updated payment exceeds the remaining balance.',
                 422
+            );
+        }
+
+        // Prevent reducing an earlier installment below full payment
+        // when a later installment already has a posted payment.
+        $projectedRemaining = round(
+            (float) $payment['amount_due'] - $projectedPaid,
+            2
+        );
+
+        if (
+            $projectedRemaining > 0 &&
+            has_posted_later_installments(
+                $pdo,
+                (int) $payment['assessment_id'],
+                $payment['exam_period']
+            )
+        ) {
+            $pdo->rollBack();
+
+            payment_error(
+                'Cannot reduce this payment. A later installment already has a payment, so this installment must remain fully paid.',
+                409
             );
         }
 
@@ -510,36 +612,128 @@ if ($method === 'DELETE') {
         );
     }
 
-    $stmt = $pdo->prepare(
-        "UPDATE payments
-         SET status = 'voided'
-         WHERE id = ?
-         AND status = 'posted'"
-    );
+    try {
+        $pdo->beginTransaction();
 
-    $stmt->execute([$id]);
-
-    if ($stmt->rowCount() === 0) {
-        $check = $pdo->prepare(
-            'SELECT id FROM payments WHERE id = ?'
+        $stmt = $pdo->prepare(
+            "SELECT
+                p.*,
+                s.amount_due,
+                s.exam_period,
+                s.status AS schedule_status,
+                a.status AS assessment_status
+             FROM payments p
+             INNER JOIN installment_schedules s
+                ON s.id = p.schedule_id
+             INNER JOIN assessments a
+                ON a.id = p.assessment_id
+             WHERE p.id = ?
+             FOR UPDATE"
         );
 
-        $check->execute([$id]);
+        $stmt->execute([$id]);
+        $payment = $stmt->fetch();
 
-        if (!$check->fetch()) {
+        if (!$payment) {
+            $pdo->rollBack();
+
             payment_error('Payment not found.', 404);
         }
 
+        if ($payment['status'] !== 'posted') {
+            $pdo->rollBack();
+
+            payment_error(
+                'Payment is already voided.',
+                409
+            );
+        }
+
+        if (
+            $payment['schedule_status'] !== 'active' ||
+            $payment['assessment_status'] !== 'active'
+        ) {
+            $pdo->rollBack();
+
+            payment_error(
+                'Cannot void a payment under an inactive schedule or assessment.',
+                409
+            );
+        }
+
+        // Calculate the remaining paid amount after voiding this payment.
+        $stmt = $pdo->prepare(
+            "SELECT COALESCE(SUM(amount_paid), 0)
+             FROM payments
+             WHERE schedule_id = ?
+               AND status = 'posted'"
+        );
+
+        $stmt->execute([$payment['schedule_id']]);
+        $currentPaid = (float) $stmt->fetchColumn();
+
+        $projectedPaid = round(
+            $currentPaid - (float) $payment['amount_paid'],
+            2
+        );
+
+        $projectedRemaining = round(
+            (float) $payment['amount_due'] - $projectedPaid,
+            2
+        );
+
+        // Do not allow voiding if it would break the payment sequence.
+        if (
+            $projectedRemaining > 0 &&
+            has_posted_later_installments(
+                $pdo,
+                (int) $payment['assessment_id'],
+                $payment['exam_period']
+            )
+        ) {
+            $pdo->rollBack();
+
+            payment_error(
+                'Cannot void this payment. A later installment already has a payment, so this installment must remain fully paid.',
+                409
+            );
+        }
+
+        $stmt = $pdo->prepare(
+            "UPDATE payments
+             SET status = 'voided'
+             WHERE id = ?
+               AND status = 'posted'"
+        );
+
+        $stmt->execute([$id]);
+
+        if ($stmt->rowCount() === 0) {
+            $pdo->rollBack();
+
+            payment_error(
+                'Payment could not be voided.',
+                409
+            );
+        }
+
+        $pdo->commit();
+
+        payment_json([
+            'success' => true,
+            'message' => 'Payment voided successfully.'
+        ]);
+
+    } catch (PDOException $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+
         payment_error(
-            'Payment is already voided.',
-            409
+            'Unable to void payment. Please try again.',
+            422
         );
     }
-
-    payment_json([
-        'success' => true,
-        'message' => 'Payment voided successfully.'
-    ]);
 }
 
 /* ==========================================
