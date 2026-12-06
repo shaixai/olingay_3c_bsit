@@ -66,14 +66,20 @@ const icons = {
   payments: 'M3 6h18v13H3zM3 10h18M7 15h4',
   logout: 'M10 4H4v16h6M16 8l4 4-4 4M20 12H9',
   menu: 'M4 7h16M4 12h16M4 17h16',
+  user: 'M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',
+  lock: 'M6 11h12v10H6zM8 11V8a4 4 0 0 1 8 0v3',
+  eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  eyeoff: 'M3 3l18 18M10.6 5.1A9.6 9.6 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3.2 3.9M6.6 6.6A17 17 0 0 0 2 12s4 7 10 7a9.8 9.8 0 0 0 4.4-1M9.9 9.9a3 3 0 0 0 4.2 4.2',
+  signin: 'M14 4h6v16h-6M8 8l-4 4 4 4M4 12h11',
+  cap: 'M2 9l10-5 10 5-10 5zM6 11.5V16c0 1.5 2.7 3 6 3s6-1.5 6-3v-4.5M22 9v6',
 }
 
-function Icon({ name }) {
+function Icon({ name, size = 19 }) {
   return (
     <svg
       viewBox="0 0 24 24"
-      width="19"
-      height="19"
+      width={size}
+      height={size}
       fill="none"
       stroke="currentColor"
       strokeWidth="1.8"
@@ -117,6 +123,7 @@ async function fetchAllAssessments(filter = '') {
 export default function App() {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [user, setUser] = useState(null)
@@ -1602,46 +1609,79 @@ if (user && user.role === 'student') {
 
   // Login page.
   return (
-    <main className="app">
+    <main className="app login-screen">
       {isStaging && <div className="staging">STAGING VERSION</div>}
 
       <section className="login-card">
-        <div className="brand">
-          <h1>HulogMatrikula</h1>
-          <p>Tuition Installment Management System</p>
+        <div className="login-logo">
+          <svg viewBox="0 0 120 84" aria-hidden="true">
+            <path d="M8 62c14-6 30-6 52 4 22-10 38-10 52-4v6c-14-5-30-4-52 6-22-10-38-11-52-6z" fill="#e3c25b" />
+            <path d="M60 6L24 24l36 18 36-18z" fill="#0b3d24" />
+            <path d="M36 36v14c0 6 11 12 24 12s24-6 24-12V36L60 46z" fill="#16803c" />
+            <path d="M96 24v22" stroke="#0b3d24" strokeWidth="3" strokeLinecap="round" />
+            <circle cx="96" cy="50" r="4" fill="#0b3d24" />
+          </svg>
+
+          <h1 className="login-wordmark">
+            Hulog<span>Matrikula</span>
+          </h1>
+          <p className="login-tagline">Tuition Installment Management System</p>
         </div>
 
-        <h2>Welcome Back</h2>
-        <p className="subtitle">
-          Sign in to access your account.
-        </p>
+        <h2>Welcome Back!</h2>
+        <p className="subtitle">Sign in to access your account.</p>
+        <div className="login-accent" />
 
         <form onSubmit={handleLogin}>
-          <label>Username</label>
+          <label htmlFor="login-username">
+            <Icon name="user" size={17} />
+            Username
+          </label>
 
-          <input
-            type="text"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            placeholder="Enter your username"
-            autoComplete="username"
-            required
-          />
+          <div className="login-field">
+            <Icon name="user" size={18} />
+            <input
+              id="login-username"
+              type="text"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="Enter your username"
+              autoComplete="username"
+              required
+            />
+          </div>
 
-          <label>Password</label>
+          <label htmlFor="login-password">
+            <Icon name="lock" size={17} />
+            Password
+          </label>
 
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Enter your password"
-            autoComplete="current-password"
-            required
-          />
+          <div className="login-field">
+            <Icon name="lock" size={18} />
+            <input
+              id="login-password"
+              type={showPassword ? 'text' : 'password'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter your password"
+              autoComplete="current-password"
+              required
+            />
+
+            <button
+              type="button"
+              className="password-toggle"
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              onClick={() => setShowPassword(!showPassword)}
+            >
+              <Icon name={showPassword ? 'eye' : 'eyeoff'} size={19} />
+            </button>
+          </div>
 
           {error && <p className="error">{error}</p>}
 
-          <button type="submit" disabled={loading}>
+          <button type="submit" className="login-submit" disabled={loading}>
+            <Icon name="signin" size={20} />
             {loading ? 'Signing in...' : 'Sign In'}
           </button>
         </form>
@@ -1649,13 +1689,22 @@ if (user && user.role === 'student') {
         <div className="demo-accounts">
           <h3>Demo Accounts</h3>
           <p>
-            <strong>Cashier:</strong> admin / admin@123
+            <Icon name="cap" size={18} />
+            <span>
+              <strong>Cashier:</strong> admin / admin@123
+            </span>
           </p>
           <p>
-            <strong>Student:</strong> 2026-0001 / student@123
+            <Icon name="cap" size={18} />
+            <span>
+              <strong>Student:</strong> 2026-0001 / student@123
+            </span>
           </p>
           <p>
-            <strong>Student:</strong> 2026-0002 / student@123
+            <Icon name="cap" size={18} />
+            <span>
+              <strong>Student:</strong> 2026-0002 / student@123
+            </span>
           </p>
         </div>
 
